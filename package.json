@@ -84,7 +84,7 @@
     "@types/yargs": "^17.0.28",
     "chai": "^4.2.0",
     "commitizen": "^6.0.0",
-    "cz-conventional-changelog": "^3.3.0",
+    "cz-conventional-changelog": "^6.0.0",
     "dirty-chai": "^2.0.1",
     "eslint": "^9.39.1",
     "eslint-config-prettier": "^9.1.0",
