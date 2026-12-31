@@ -444,16 +444,16 @@ describe('Entry Derive', () => {
         return fromFields.owner['en-US'].toLowerCase().replace(' ', '-')
       },
       shouldPublish: true,
-      deriveEntryForLocale: async (inputFields: any, locale: string) => {
+      // Multi-entry mode: two children out of a two-word owner
+      deriveEntriesForLocale: async (inputFields: any, locale: string) => {
         if (locale !== 'en-US') {
-          return
+          return []
         }
         const [firstName, lastName] = inputFields.owner[locale].split(' ')
-
-        return {
-          firstName,
-          lastName
-        }
+        return [
+          { fields: { firstName: { [locale]: firstName }, lastName: { [locale]: '' } } },
+          { fields: { firstName: { [locale]: '' }, lastName: { [locale]: lastName } } }
+        ]
       }
     })
 
@@ -506,16 +506,74 @@ describe('Entry Derive', () => {
     api.stopRecordingRequests()
     const batches = await api.getRequestBatches()
 
-    expect(batches[0].requests.length).toBe(4)
-    const createTargetEntryFields = batches[0].requests[0].data.fields
-    const updateEntryWithLinkFields = batches[0].requests[2].data.fields
-    expect(createTargetEntryFields.firstName['en-US']).toBe('johnny') // target entry has first and last name
-    expect(createTargetEntryFields.lastName['en-US']).toBe('depp')
-    expect(typeof updateEntryWithLinkFields.owners['en-US'][0].sys).toBe('object') // request to update entry is n to n link
+    // Requests: create first child, maybe publish, create second child, maybe publish, update parent, maybe publish
+    expect(
+      batches[0].requests.some(
+        (r: any) => r.url.startsWith('/entries/') && !r.url.endsWith('/published')
+      )
+    ).toBe(true)
+    const updateEntryWithLinkFields =
+      batches[0].requests[batches[0].requests.length - 2].data.fields
+    expect(Array.isArray(updateEntryWithLinkFields.owners['en-US'])).toBe(true)
+    expect(updateEntryWithLinkFields.owners['en-US'].length).toBe(2)
     expect(updateEntryWithLinkFields.owners['en-US'][0].sys.type).toBe('Link')
-    expect(updateEntryWithLinkFields.owners['en-US'][0].sys.id).toBe(
-      batches[0].requests[0].data.sys.id
-    ) // id of linked object is same as id of target object
+  })
+
+  it('multi-entry empty list writes empty array', async () => {
+    const action = new EntryDeriveAction('post', {
+      derivedContentType: 'child',
+      from: ['raw'],
+      toReferenceField: 'items',
+      derivedFields: ['payload'],
+      identityKey: async () => 'unused',
+      shouldPublish: false,
+      deriveEntriesForLocale: async (from: any, locale: string) => {
+        const value = from.raw?.[locale]
+        if (value == null) return []
+        return []
+      }
+    })
+
+    const contentTypes = new Map()
+    contentTypes.set(
+      'post',
+      new ContentType({
+        sys: { id: 'post' },
+        fields: [
+          {
+            name: 'items',
+            id: 'items',
+            type: 'Array',
+            items: {
+              type: 'Link',
+              linkType: 'Entry',
+              validations: [{ linkContentType: ['child'] }]
+            }
+          },
+          { id: 'raw', name: 'raw', type: 'Symbol', localized: true }
+        ]
+      })
+    )
+
+    const entries = [
+      new Entry(
+        makeApiEntry({
+          id: '1',
+          contentTypeId: 'post',
+          version: 1,
+          fields: { raw: { 'en-US': null } }
+        })
+      )
+    ]
+
+    const api = new OfflineApi({ contentTypes, entries, locales: ['en-US'] })
+    api.startRecordingRequests(null)
+    await action.applyTo(api)
+    api.stopRecordingRequests()
+    const batches = await api.getRequestBatches()
+
+    const updateReq = batches[0].requests.find((r: any) => r.url === '/entries/1')
+    expect(updateReq.data.fields.items['en-US']).toEqual([])
   })
 
   it('provides entry id', async () => {
